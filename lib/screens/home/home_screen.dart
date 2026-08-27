@@ -10,8 +10,12 @@ import '../../providers/diary_provider.dart';
 import '../../providers/wishlist_provider.dart';
 import '../../providers/stats_provider.dart';
 import '../../providers/profile_provider.dart';
+import '../../providers/movie_provider.dart';
 import '../../providers/theme_provider.dart';
+import '../../data/seed/marquee_seed.dart';
 import '../../widgets/poster_carousel.dart';
+import '../../widgets/marquee_carousel.dart';
+import '../../widgets/movie_card.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -27,6 +31,12 @@ class _HomeScreenState extends State<HomeScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       context.read<DiaryProvider>().entries;
       context.read<StatsProvider>();
+      final movieProvider = context.read<MovieProvider>();
+      if (movieProvider.trending.isEmpty &&
+          movieProvider.trendingState != ApiState.loading &&
+          movieProvider.trendingState != ApiState.error) {
+        movieProvider.loadTrending();
+      }
     });
   }
 
@@ -41,6 +51,19 @@ class _HomeScreenState extends State<HomeScreen> {
     final diaryProvider = context.watch<DiaryProvider>();
     final wishlistProvider = context.watch<WishlistProvider>();
     final statsProvider = context.watch<StatsProvider>();
+    final movieProvider = context.watch<MovieProvider>();
+
+    final marqueeItems = curatedMarquee
+        .map(
+          (m) => MarqueeItem(
+            id: m.tmdbId,
+            title: m.title,
+            posterPath: m.backdropPath,
+            tagline: m.tagline,
+            rating: m.rating,
+          ),
+        )
+        .toList();
 
     return Scaffold(
       backgroundColor: bgColor,
@@ -102,16 +125,51 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
             ),
-            if (diaryProvider.recentlyWatched.isNotEmpty)
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 24, 20, 12),
-                  child: Text(
-                    'RECENTLY WATCHED',
-                    style: AppTextStyles.label(color: textSecondary),
-                  ),
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 28, 20, 12),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'RECOMMENDED FOR YOU',
+                        style: AppTextStyles.label(color: textSecondary),
+                      ),
+                    ),
+                    GestureDetector(
+                      onTap: () => Navigator.pushNamed(
+                          context, RouteNames.discovery),
+                      child: Row(
+                        children: [
+                          Text(
+                            'SEE ALL',
+                            style: AppTextStyles.label(color: AppColors.accentRed),
+                          ),
+                          const SizedBox(width: 2),
+                          const Icon(Icons.arrow_forward_ios_rounded,
+                              size: 12, color: AppColors.accentRed),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
               ),
+            ),
+            SliverToBoxAdapter(
+              child: MarqueeCarousel(
+                items: marqueeItems,
+                isDark: isDark,
+              ),
+            ),
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 24, 20, 12),
+                child: Text(
+                  'RECENTLY WATCHED',
+                  style: AppTextStyles.label(color: textSecondary),
+                ),
+              ),
+            ),
             if (diaryProvider.recentlyWatched.isNotEmpty)
               SliverToBoxAdapter(
                 child: PosterCarousel(
@@ -183,6 +241,50 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
             ),
+            const SliverToBoxAdapter(child: SizedBox(height: 24)),
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
+                child: Text(
+                  'TRENDING NOW',
+                  style: AppTextStyles.label(color: textSecondary),
+                ),
+              ),
+            ),
+            if (movieProvider.trending.isNotEmpty)
+              SliverPadding(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                sliver: SliverGrid(
+                  gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                    maxCrossAxisExtent: 160,
+                    childAspectRatio: 0.55,
+                    mainAxisSpacing: 16,
+                    crossAxisSpacing: 12,
+                  ),
+                  delegate: SliverChildBuilderDelegate(
+                    (context, index) {
+                      final m = movieProvider.trending[index];
+                      return MovieCard(
+                        title: m.title,
+                        posterPath: m.posterPath,
+                        rating: m.voteAverage,
+                        isDark: isDark,
+                        heroTag: 'home_trending_${m.id}',
+                        onTap: () {
+                          Navigator.pushNamed(
+                            context,
+                            RouteNames.movieDetails,
+                            arguments: {'movieId': m.id},
+                          );
+                        },
+                      );
+                    },
+                    childCount: (movieProvider.trending.length > 12
+                            ? 12
+                            : movieProvider.trending.length),
+                  ),
+                ),
+              ),
             const SliverToBoxAdapter(child: SizedBox(height: 32)),
           ],
         ),
@@ -243,7 +345,7 @@ class _StatChip extends StatelessWidget {
   }
 }
 
-class _QuickNavCard extends StatelessWidget {
+class _QuickNavCard extends StatefulWidget {
   final String label;
   final IconData icon;
   final Color color;
@@ -259,36 +361,76 @@ class _QuickNavCard extends StatelessWidget {
   });
 
   @override
+  State<_QuickNavCard> createState() => _QuickNavCardState();
+}
+
+class _QuickNavCardState extends State<_QuickNavCard> {
+  bool _hovered = false;
+
+  @override
   Widget build(BuildContext context) {
+    final isDark = widget.isDark;
     final surfaceColor = isDark ? AppColors.surface : AppColors.lightSurface;
 
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        width: 100,
-        decoration: BoxDecoration(
-          color: surfaceColor,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(
-            color: isDark ? AppColors.hairline : AppColors.lightHairline,
-            width: 0.5,
-          ),
-        ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(icon, color: color, size: 24),
-            const SizedBox(height: 8),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                color: isDark ? AppColors.textPrimary : AppColors.lightTextPrimary,
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: AnimatedScale(
+          scale: _hovered ? 1.06 : 1.0,
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeOutBack,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 200),
+            width: 100,
+            decoration: BoxDecoration(
+              color: surfaceColor,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: _hovered
+                    ? widget.color.withValues(alpha: 0.5)
+                    : (isDark ? AppColors.hairline : AppColors.lightHairline),
+                width: 0.5,
               ),
+              boxShadow: _hovered
+                  ? [
+                      BoxShadow(
+                        color: widget.color.withValues(alpha: 0.25),
+                        blurRadius: 20,
+                        spreadRadius: 1,
+                      ),
+                    ]
+                  : const [],
             ),
-          ],
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 200),
+                  curve: Curves.easeOutBack,
+                  padding: EdgeInsets.all(_hovered ? 8 : 6),
+                  decoration: BoxDecoration(
+                    color: _hovered
+                        ? widget.color.withValues(alpha: 0.18)
+                        : Colors.transparent,
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(widget.icon, color: widget.color, size: 24),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  widget.label,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: isDark ? AppColors.textPrimary : AppColors.lightTextPrimary,
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );

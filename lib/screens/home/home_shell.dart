@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../../core/theme/colors.dart';
 import '../../core/constants/breakpoints.dart';
 import '../../providers/theme_provider.dart';
+import '../../widgets/brand/cinetrack_logo.dart';
 import 'home_screen.dart';
 import '../discovery/discovery_screen.dart';
 import '../wishlist/wishlist_screen.dart';
@@ -123,11 +124,7 @@ class _HomeShellState extends State<HomeShell> {
       ),
       leading: const Padding(
         padding: EdgeInsets.symmetric(vertical: 16),
-        child: Icon(
-          Icons.movie_filter_rounded,
-          color: AppColors.accentRed,
-          size: 28,
-        ),
+        child: CineTrackMark(size: 30, color: AppColors.accentRed),
       ),
       destinations: List.generate(
         _labels.length,
