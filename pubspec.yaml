@@ -1,0 +1,55 @@
+name: cine_track
+description: "CineTrack — Track movies, build edits, and visualize your cinema journey."
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.13.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+
+  # State management
+  provider: ^6.1.2
+
+  # HTTP
+  dio: ^5.7.0
+
+  # Environment
+  flutter_dotenv: ^5.2.0
+
+  # Local persistence
+  hive: ^2.2.3
+  hive_flutter: ^1.1.0
+  shared_preferences: ^2.3.3
+
+  # Typography
+  google_fonts: ^6.2.1
+
+  # Charts
+  fl_chart: ^0.70.2
+
+  # Animations
+  flutter_animate: ^4.5.2
+  animations: ^2.0.14
+
+  # Utilities
+  intl: ^0.19.0
+  uuid: ^4.5.1
+  shimmer: ^3.0.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+  hive_generator: ^2.0.1
+  build_runner: ^2.4.13
+  mocktail: ^1.0.4
+
+flutter:
+  uses-material-design: true
+
+  assets:
+    - .env
