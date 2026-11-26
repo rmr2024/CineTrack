@@ -230,14 +230,15 @@ class Agent:
         self, messages: list[dict], tools: list[dict], tool_choice: str | dict, deadline: float, state: dict
     ) -> LLMResponse:
         """One LLM call, waiting out short per-minute rate limits (never daily quotas)."""
-        for attempt in range(3):
+        attempts = 4
+        for attempt in range(attempts):
             self.cap.reserve()
             try:
                 return self.llm.chat(messages, tools, tool_choice)
             except LLMRateLimited as exc:
                 wait = (exc.retry_after_s or 5.0) + 0.5
                 too_long = wait > self.settings.llm_rate_limit_max_wait_s or time.perf_counter() + wait > deadline
-                if exc.daily or too_long or attempt == 2:
+                if exc.daily or too_long or attempt == attempts - 1:
                     raise
                 time.sleep(wait)
                 state["rate_limit_wait_ms"] += int(wait * 1000)

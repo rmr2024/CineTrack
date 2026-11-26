@@ -16,3 +16,12 @@ def test_resolve_relative_dates():
 
 def test_render_month_name():
     assert render_user_text("in {last_month_name}?", date(2026, 1, 3)) == "in December?"
+
+
+def test_contains_normalises_hyphens_and_quotes():
+    from evals.run_evals import _contains
+
+    assert _contains("You enjoy science‑fiction films.", "science fiction")
+    assert _contains("Sci-fi it is", "sci fi")
+    assert _contains("I’m sorry", "i'm sorry")
+    assert not _contains("You enjoy dramas.", "science fiction")

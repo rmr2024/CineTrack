@@ -92,8 +92,12 @@ def render_user_text(text: str, today: date) -> str:
 # ----------------------------------------------------------------------------- checks
 
 
+_NORM = str.maketrans({"‑": " ", "‐": " ", "–": " ", "-": " ", "’": "'"})
+
+
 def _contains(hay: str, needle: str) -> bool:
-    norm = lambda s: s.lower().replace("‑", "-").replace("’", "'")  # noqa: E731  (model uses non-breaking hyphens)
+    # Models emit non-breaking/en hyphens and curly quotes; "science-fiction" == "science fiction".
+    norm = lambda s: " ".join(s.lower().translate(_NORM).split())  # noqa: E731
     return norm(needle) in norm(hay)
 
 

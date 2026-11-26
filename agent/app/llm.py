@@ -67,7 +67,8 @@ class OpenAICompatibleProvider:
         # max_retries=0: rate-limit policy is owned by the caller (agent / eval runner).
         self._client = OpenAI(base_url=base_url, api_key=api_key, timeout=timeout_s, max_retries=0)
         self.model = model
-        self._reasoning_effort = reasoning_effort or None
+        # reasoning_effort is only understood by reasoning models (gpt-oss); others reject it.
+        self._reasoning_effort = (reasoning_effort or None) if "gpt-oss" in model else None
 
     def chat(self, messages: list[dict], tools: list[dict] | None, tool_choice: str | dict = "auto") -> LLMResponse:
         import openai

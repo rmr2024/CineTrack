@@ -60,3 +60,7 @@ lib/
 test/
   models/ validators/ providers/
 ```
+
+## AI Agent backend
+
+`agent/` contains **CineTrack Agent**, a separate Python (FastAPI) service: a conversational movie-recommendation agent with LLM tool calling, persistent memory, sentence embeddings and an eval suite. It does not change the Flutter app; it shares the same TMDB key from `.env`. See [agent/README.md](agent/README.md).
