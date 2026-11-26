@@ -58,6 +58,8 @@ def compact(m: MovieCache, overview_chars: int = 160) -> dict:
 
 # ------------------------------------------------------------------ implementations
 
+MIN_VOTES = 200  # recommend_similar ignores very obscure titles (noisy ratings, thin metadata)
+
 
 def search_movies(ctx: ToolContext, a: S.SearchMoviesArgs) -> dict:
     movies = ctx.catalog.upsert_many(ctx.db, ctx.catalog.tmdb.search(a.query, a.year)[:8])
@@ -246,10 +248,12 @@ def recommend_similar(ctx: ToolContext, a: S.RecommendSimilarArgs) -> dict:
             continue
         if violates_avoid(m, mem.avoid) or (mem.min_year and (m.year or 0) < mem.min_year):
             continue
-        if (m.vote_count or 0) < 50:
+        if (m.vote_count or 0) < MIN_VOTES:
             continue
         boost = 0.03 * len(liked_names & {g.lower() for g in m.genres or []})
         boost += 0.02 if m.original_language in mem.languages else 0.0
+        # Small quality prior so a well-loved film beats an obscure one at equal similarity.
+        boost += 0.05 * max(-1.0, min(1.0, ((m.vote_average or 6.5) - 6.5) / 2.5))
         scored.append((float(sim) + boost, float(sim), m))
     scored.sort(key=lambda t: t[0], reverse=True)
     return {

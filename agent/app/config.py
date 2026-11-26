@@ -55,6 +55,7 @@ class Settings:
     llm_timeout_s: float = 45.0
     tmdb_timeout_s: float = 10.0
     turn_timeout_s: float = 90.0
+    llm_rate_limit_max_wait_s: float = 20.0
     cookie_secure: bool = False
 
     @classmethod
@@ -79,6 +80,7 @@ class Settings:
             llm_timeout_s=_float("LLM_TIMEOUT_S", cls.llm_timeout_s),
             tmdb_timeout_s=_float("TMDB_TIMEOUT_S", cls.tmdb_timeout_s),
             turn_timeout_s=_float("TURN_TIMEOUT_S", cls.turn_timeout_s),
+            llm_rate_limit_max_wait_s=_float("LLM_RATE_LIMIT_MAX_WAIT_S", cls.llm_rate_limit_max_wait_s),
             cookie_secure=os.getenv("COOKIE_SECURE", "false").lower() == "true",
         )
 

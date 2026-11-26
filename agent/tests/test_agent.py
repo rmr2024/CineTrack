@@ -1,9 +1,9 @@
 from sqlalchemy import select
 
-from app.agent import Agent
-from app.llm import LLMResponse
+from app.agent import FORCE_RESPOND, RESPOND_TOOL, Agent, salvage_failed_generation
+from app.llm import LLMError, LLMResponse
 from app.models import Message, Recommendation, ToolCallLog
-from tests.conftest import TODAY, final, rec, tool_call
+from tests.conftest import TODAY, final, final_content, rec, tool_call
 
 
 def make_agent(database, catalog, settings, llm):
@@ -55,8 +55,9 @@ def test_repair_prompt_recovers_invalid_json(database, catalog, settings, script
     llm = scripted(LLMResponse(content="Here are some films!"), final("fixed"))
     turn = make_agent(database, catalog, settings, llm).chat("u1", "hi", today=TODAY)
     assert turn.repaired and not turn.structured_first_try and turn.reply.reply == "fixed"
-    assert "not a valid JSON" in llm.requests[1]["messages"][-1]["content"]
-    assert llm.requests[1]["tools"] is None
+    assert "invalid" in llm.requests[1]["messages"][-1]["content"]
+    assert [t["function"]["name"] for t in llm.requests[1]["tools"]] == ["respond"]
+    assert llm.requests[1]["tool_choice"] == FORCE_RESPOND
 
 
 def test_unrepairable_output_falls_back_to_text(database, catalog, settings, scripted):
@@ -75,7 +76,7 @@ def test_tool_budget_forces_final_answer(database, catalog, settings, scripted):
     )
     turn = make_agent(database, catalog, settings, llm).chat("u1", "find", today=TODAY)
     assert len(turn.tool_outcomes) == 2 and turn.reply.reply == "done"
-    assert llm.requests[2]["tools"] is None
+    assert [t["function"]["name"] for t in llm.requests[2]["tools"]] == ["respond"]
 
 
 def test_off_topic_never_returns_cards(database, catalog, settings, scripted):
@@ -104,3 +105,53 @@ def test_conversation_of_other_user_is_not_reused(database, catalog, settings, s
     first = agent.chat("u1", "hi", today=TODAY)
     second = agent.chat("u2", "hi", conversation_id=first.conversation_id, today=TODAY)
     assert second.conversation_id != first.conversation_id
+
+
+def test_plain_json_content_is_accepted_as_fallback(database, catalog, settings, scripted):
+    turn = make_agent(database, catalog, settings, scripted(final_content("plain"))).chat("u1", "hi", today=TODAY)
+    assert turn.structured_first_try and turn.reply.reply == "plain"
+
+
+def test_invalid_respond_arguments_are_repaired_via_tool_message(database, catalog, settings, scripted):
+    bad = tool_call("respond", {"reply": "x", "recommendations": [{"title": "A", "tmdb_id": 1}]}, "r1")
+    llm = scripted(bad, final("fixed"))
+    turn = make_agent(database, catalog, settings, llm).chat("u1", "hi", today=TODAY)
+    assert turn.repaired and turn.reply.reply == "fixed"
+    last = llm.requests[1]["messages"][-1]
+    assert last["role"] == "tool" and last["tool_call_id"] == "r1" and "schema error" in last["content"]
+
+
+class RejectingProvider:
+    """Simulates Groq's tool_use_failed when the model calls a non-existent 'json' tool."""
+
+    model = "fake"
+
+    def __init__(self, generation: str):
+        self.generation = generation
+
+    def chat(self, messages, tools, tool_choice="auto"):
+        err = LLMError("LLM bad request: tool_use_failed")
+        err.failed_generation = self.generation
+        raise err
+
+
+def test_rejected_generation_is_salvaged_when_valid(database, catalog, settings):
+    gen = '{"name": "json", "arguments": {"reply": "salvaged", "recommendations": [], "off_topic": false}}'
+    turn = make_agent(database, catalog, settings, RejectingProvider(gen)).chat("u1", "hi", today=TODAY)
+    assert turn.salvaged and turn.reply.reply == "salvaged" and turn.error is None
+    assert salvage_failed_generation("not json") is None
+
+
+def test_rejected_generation_that_is_garbage_retries_then_fails_gracefully(database, catalog, settings):
+    turn = make_agent(database, catalog, settings, RejectingProvider("<|garbage|>")).chat("u1", "hi", today=TODAY)
+    assert turn.llm_calls == 2 and turn.error.startswith("LLM bad request")
+    assert "Sorry" in turn.reply.reply
+
+
+def test_respond_tool_schema_matches_agent_reply_model():
+    from app.schemas import AgentReply, RecommendationItem
+
+    params = RESPOND_TOOL["function"]["parameters"]
+    assert set(params["properties"]) == set(AgentReply.model_fields)
+    item = params["properties"]["recommendations"]["items"]["properties"]
+    assert set(item) == set(RecommendationItem.model_fields)

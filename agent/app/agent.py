@@ -25,7 +25,7 @@ from app.tools import TOOLS, ToolContext, ToolOutcome, execute_tool
 SYSTEM_PROMPT = """You are CineTrack, the movie-recommendation assistant of the CineTrack app.
 {dates}
 
-Scope: movies and film-watching only. For anything else (coding, maths, news, homework, etc.) politely decline in one sentence, set "off_topic": true, return no recommendations and call no tools.
+Scope: movies and film-watching only. For anything else (coding, maths, news, homework, etc.) politely decline in one sentence: call only `respond` with off_topic=true and no recommendations.
 
 How to work:
 - Use tools for facts; never invent tmdb_ids. Every recommended tmdb_id must come from a tool result.
@@ -33,18 +33,45 @@ How to work:
 - When the user states a lasting taste ("I hate horror", "I love Korean films", "nothing before 1990"), call save_preference. When they say they watched a film, resolve its id and call log_watched with any rating (convert to 0-10) and date.
 - Resolve relative dates yourself from today's date. If the period you need is not fully covered by the memory below, call get_watch_history with since/until.
 - Never recommend a film from the user's watch history or one matching an "avoid" preference.
-
-Final answer: ONLY a JSON object, no markdown:
-{{"reply": "<= 80 words", "recommendations": [{{"title": str, "tmdb_id": int, "year": int|null, "reason": "1 sentence tied to the user's taste", "confidence": 0.0-1.0}}], "off_topic": false}}
-Use "recommendations": [] when not recommending; otherwise usually 3-5.
+- Finish every turn by calling `respond` exactly once: reply (<= 80 words), recommendations (usually 3-5 when recommending, else []), off_topic. Each recommendation's reason is one sentence tied to the user's taste; confidence is 0-1.
 
 User memory:
 {memory}"""
 
-REPAIR_PROMPT = (
-    "Your last message was not a valid JSON object of the required shape ({error}). "
-    "Reply again with ONLY the JSON object: reply, recommendations, off_topic."
-)
+# The final answer is itself a function call, so the provider enforces JSON shape and
+# we validate it with Pydantic (AgentReply). Kept in sync with AgentReply by a unit test.
+RESPOND_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "respond",
+        "description": "Send the final answer to the user. Call exactly once, as the last step.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "reply": {"type": "string", "description": "Message to the user, <= 80 words"},
+                "recommendations": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "title": {"type": "string"},
+                            "tmdb_id": {"type": "integer"},
+                            "year": {"type": "integer"},
+                            "reason": {"type": "string"},
+                            "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+                        },
+                        "required": ["title", "tmdb_id", "reason", "confidence"],
+                    },
+                },
+                "off_topic": {"type": "boolean"},
+            },
+            "required": ["reply", "recommendations", "off_topic"],
+        },
+    },
+}
+FORCE_RESPOND = {"type": "function", "function": {"name": "respond"}}
+
+REPAIR_PROMPT = "Your final answer was invalid ({error}). Call `respond` again with valid arguments."
 
 
 @dataclass
@@ -58,6 +85,8 @@ class TurnResult:
     latency_ms: int
     structured_first_try: bool
     repaired: bool
+    salvaged: bool = False  # recovered from a provider-rejected generation
+    rate_limit_wait_ms: int = 0  # time spent sleeping on provider rate limits (included in latency_ms)
     guardrail_removed: list[dict] = field(default_factory=list)
     rec_rows: list[tuple[Recommendation, MovieCache]] = field(default_factory=list)
     error: str | None = None
@@ -66,6 +95,21 @@ class TurnResult:
 
 
 _FENCE = re.compile(r"^```(?:json)?\s*|\s*```$", re.MULTILINE)
+
+
+def salvage_failed_generation(text: str) -> AgentReply | None:
+    """gpt-oss sometimes emits the final answer as a call to a non-existent tool (e.g. "json"),
+    which Groq rejects with tool_use_failed. If the rejected payload is a valid reply, keep it."""
+    try:
+        data = json.loads(text)
+    except (json.JSONDecodeError, TypeError):
+        return None
+    if isinstance(data, dict) and isinstance(data.get("arguments"), (dict, str)):
+        data = data["arguments"]
+    try:
+        return parse_reply(data if isinstance(data, str) else json.dumps(data))
+    except ValueError:
+        return None
 
 
 def parse_reply(content: str | None) -> AgentReply:
@@ -162,6 +206,8 @@ class Agent:
                 latency_ms=latency_ms,
                 structured_first_try=loop["first_try"],
                 repaired=loop["repaired"],
+                salvaged=loop["salvaged"],
+                rate_limit_wait_ms=loop["rate_limit_wait_ms"],
                 guardrail_removed=removed,
                 rec_rows=rec_rows,
                 error=loop["error"],
@@ -180,60 +226,88 @@ class Agent:
         db.flush()
         return conv
 
-    def _call_llm(self, messages: list[dict], tools: list[dict] | None) -> LLMResponse:
-        self.cap.reserve()
-        return self.llm.chat(messages, tools)
+    def _call_llm(
+        self, messages: list[dict], tools: list[dict], tool_choice: str | dict, deadline: float, state: dict
+    ) -> LLMResponse:
+        """One LLM call, waiting out short per-minute rate limits (never daily quotas)."""
+        for attempt in range(3):
+            self.cap.reserve()
+            try:
+                return self.llm.chat(messages, tools, tool_choice)
+            except LLMRateLimited as exc:
+                wait = (exc.retry_after_s or 5.0) + 0.5
+                too_long = wait > self.settings.llm_rate_limit_max_wait_s or time.perf_counter() + wait > deadline
+                if exc.daily or too_long or attempt == 2:
+                    raise
+                time.sleep(wait)
+                state["rate_limit_wait_ms"] += int(wait * 1000)
+        raise AssertionError("unreachable")
 
     def _run_loop(self, messages: list[dict], ctx: ToolContext, started: float) -> dict:
         s = self.settings
         outcomes: list[ToolOutcome] = []
-        state = {"llm_calls": 0, "pt": 0, "ct": 0, "first_try": False, "repaired": False, "raw": None, "error": None}
+        state = {
+            "llm_calls": 0,
+            "pt": 0,
+            "ct": 0,
+            "first_try": False,
+            "repaired": False,
+            "salvaged": False,
+            "rate_limit_wait_ms": 0,
+            "raw": None,
+            "error": None,
+        }
         repair_attempts = 0
         bad_request_retries = 0
         first_final_seen = False
+        deadline = started + s.turn_timeout_s
+
+        def accept(reply: AgentReply) -> None:
+            state["first_try"] = not first_final_seen
+            state["repaired"] = first_final_seen
+            state["raw"] = reply
+
         while True:
-            budget_left = s.max_tool_calls_per_turn - len(outcomes)
-            out_of_time = time.perf_counter() - started > s.turn_timeout_s
+            out_of_time = time.perf_counter() > deadline
             if state["llm_calls"] >= s.max_llm_calls_per_turn or out_of_time:
                 state["error"] = "turn timeout" if out_of_time else "llm call budget exhausted"
                 break
-            force_final = budget_left <= 0 or state["llm_calls"] >= s.max_llm_calls_per_turn - 1 or repair_attempts > 0
-            if budget_left <= 0 and not repair_attempts:
-                messages.append(
-                    {"role": "system", "content": "Tool budget for this turn is used up. Answer now with the JSON object."}
-                )
+            force_final = (
+                len(outcomes) >= s.max_tool_calls_per_turn
+                or state["llm_calls"] >= s.max_llm_calls_per_turn - 1
+                or repair_attempts > 0
+                or bad_request_retries > 0
+            )
+            tools = [RESPOND_TOOL] if force_final else [*self.tool_schemas, RESPOND_TOOL]
             # Never hold a DB transaction open across a slow network call; tool side
             # effects (e.g. log_watched) are durable once executed.
             ctx.db.commit()
             try:
-                resp = self._call_llm(messages, None if force_final else self.tool_schemas)
+                resp = self._call_llm(messages, tools, FORCE_RESPOND if force_final else "auto", deadline, state)
             except LLMRateLimited:
                 raise
             except LLMError as exc:
                 state["llm_calls"] += 1
+                if (salvaged := salvage_failed_generation(exc.failed_generation)) is not None:
+                    state["salvaged"] = True
+                    accept(salvaged)
+                    break
                 if "bad request" in str(exc) and bad_request_retries == 0:
-                    bad_request_retries += 1  # e.g. Groq 'tool_use_failed': retry once
+                    bad_request_retries += 1  # retry once, forcing the respond tool
                     continue
-                state["error"] = str(exc)
+                state["error"] = str(exc) + (f" | generation: {exc.failed_generation[:300]}" if exc.failed_generation else "")
                 break
             state["llm_calls"] += 1
             state["pt"] += resp.prompt_tokens
             state["ct"] += resp.completion_tokens
 
-            if resp.tool_calls and not force_final:
-                messages.append(
-                    {
-                        "role": "assistant",
-                        "content": resp.content or "",
-                        "tool_calls": [
-                            {"id": tc.id, "type": "function", "function": {"name": tc.name, "arguments": tc.arguments}}
-                            for tc in resp.tool_calls
-                        ],
-                    }
-                )
-                for tc in resp.tool_calls:
+            work = [tc for tc in resp.tool_calls if tc.name != "respond"]
+            respond = next((tc for tc in resp.tool_calls if tc.name == "respond"), None)
+            if work and not force_final:
+                messages.append(_assistant_tool_msg(resp.content, work))
+                for tc in work:
                     if len(outcomes) >= s.max_tool_calls_per_turn:
-                        result = {"error": "tool budget exhausted; answer with what you have"}
+                        result = {"error": "tool budget exhausted; call respond now"}
                     else:
                         outcome = execute_tool(tc.name, tc.arguments, ctx)
                         outcomes.append(outcome)
@@ -244,21 +318,22 @@ class Agent:
                 continue
 
             try:
-                reply = parse_reply(resp.content)
-                state["first_try"] = not first_final_seen
-                state["repaired"] = first_final_seen
-                state["raw"] = reply
+                accept(parse_reply(respond.arguments if respond else resp.content))
                 break
             except ValueError as exc:
                 first_final_seen = True
                 if repair_attempts >= 1:
                     state["error"] = f"unstructured reply: {exc}"
-                    if resp.content and resp.content.strip():
+                    if not respond and resp.content and resp.content.strip():
                         state["raw"] = AgentReply(reply=resp.content.strip()[:2000])
                     break
                 repair_attempts += 1
-                messages.append({"role": "assistant", "content": resp.content or ""})
-                messages.append({"role": "user", "content": REPAIR_PROMPT.format(error=exc)})
+                if respond:
+                    messages.append(_assistant_tool_msg(resp.content, [respond]))
+                    messages.append({"role": "tool", "tool_call_id": respond.id, "content": json.dumps({"error": str(exc)})})
+                else:
+                    messages.append({"role": "assistant", "content": resp.content or ""})
+                    messages.append({"role": "user", "content": REPAIR_PROMPT.format(error=exc)})
         state["outcomes"] = outcomes
         state["reply"] = state["raw"] or AgentReply(reply="Sorry, I couldn't finish that request. Please try rephrasing it.")
         return state
@@ -287,6 +362,16 @@ class Agent:
         if reply.off_topic:
             kept = []
         return reply.model_copy(update={"recommendations": kept}), removed
+
+
+def _assistant_tool_msg(content: str | None, calls: list) -> dict:
+    return {
+        "role": "assistant",
+        "content": content or "",
+        "tool_calls": [
+            {"id": tc.id, "type": "function", "function": {"name": tc.name, "arguments": tc.arguments}} for tc in calls
+        ],
+    }
 
 
 def ensure_user(db: Session, user_id: str) -> User:

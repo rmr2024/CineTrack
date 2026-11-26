@@ -23,7 +23,7 @@ class LLMResponse:
 
 
 class LLMError(RuntimeError):
-    pass
+    failed_generation: str = ""  # provider's rejected output, when available (debugging aid)
 
 
 class LLMRateLimited(LLMError):
@@ -36,7 +36,7 @@ class LLMRateLimited(LLMError):
 class LLMProvider(Protocol):
     model: str
 
-    def chat(self, messages: list[dict], tools: list[dict] | None) -> LLMResponse: ...
+    def chat(self, messages: list[dict], tools: list[dict] | None, tool_choice: str | dict = "auto") -> LLMResponse: ...
 
 
 _DURATION = re.compile(r"(?:(\d+)h)?(?:(\d+)m(?!s))?(?:([\d.]+)s)?(?:([\d.]+)ms)?")
@@ -69,13 +69,13 @@ class OpenAICompatibleProvider:
         self.model = model
         self._reasoning_effort = reasoning_effort or None
 
-    def chat(self, messages: list[dict], tools: list[dict] | None) -> LLMResponse:
+    def chat(self, messages: list[dict], tools: list[dict] | None, tool_choice: str | dict = "auto") -> LLMResponse:
         import openai
 
         kwargs: dict = {"model": self.model, "messages": messages, "temperature": 0.2}
         if tools:
             kwargs["tools"] = tools
-            kwargs["tool_choice"] = "auto"
+            kwargs["tool_choice"] = tool_choice
         if self._reasoning_effort:
             kwargs["extra_body"] = {"reasoning_effort": self._reasoning_effort}
         try:
@@ -88,7 +88,10 @@ class OpenAICompatibleProvider:
             raise LLMError("LLM request timed out") from exc
         except openai.BadRequestError as exc:
             # Groq returns 400 'tool_use_failed' when the model emits a malformed tool call.
-            raise LLMError(f"LLM bad request: {getattr(exc, 'code', None) or 'invalid request'}") from exc
+            err = LLMError(f"LLM bad request: {getattr(exc, 'code', None) or 'invalid request'}")
+            body = exc.body if isinstance(exc.body, dict) else {}
+            err.failed_generation = str((body.get("error") or body).get("failed_generation") or "")[:2000]
+            raise err from exc
         except openai.APIError as exc:
             raise LLMError(f"LLM API error: {type(exc).__name__}") from exc
         msg = resp.choices[0].message
@@ -111,8 +114,8 @@ class ScriptedProvider:
         self._responses = list(responses)
         self.requests: list[dict] = []
 
-    def chat(self, messages: list[dict], tools: list[dict] | None) -> LLMResponse:
-        self.requests.append({"messages": [dict(m) for m in messages], "tools": tools})
+    def chat(self, messages: list[dict], tools: list[dict] | None, tool_choice: str | dict = "auto") -> LLMResponse:
+        self.requests.append({"messages": [dict(m) for m in messages], "tools": tools, "tool_choice": tool_choice})
         if not self._responses:
             raise AssertionError("ScriptedProvider ran out of responses")
         return self._responses.pop(0)

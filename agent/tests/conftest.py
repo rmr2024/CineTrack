@@ -141,7 +141,13 @@ def tool_call(name: str, args: dict, call_id: str = "c1") -> LLMResponse:
 
 
 def final(reply: str = "ok", recs: list[dict] | None = None, off_topic: bool = False) -> LLMResponse:
-    return LLMResponse(content=json.dumps({"reply": reply, "recommendations": recs or [], "off_topic": off_topic}))
+    """The model finishing the turn via the `respond` tool."""
+    return tool_call("respond", {"reply": reply, "recommendations": recs or [], "off_topic": off_topic}, "final")
+
+
+def final_content(reply: str = "ok", recs: list[dict] | None = None) -> LLMResponse:
+    """The model finishing with plain JSON content instead of the tool (fallback path)."""
+    return LLMResponse(content=json.dumps({"reply": reply, "recommendations": recs or [], "off_topic": False}))
 
 
 def rec(mid: int, confidence: float = 0.8) -> dict:
