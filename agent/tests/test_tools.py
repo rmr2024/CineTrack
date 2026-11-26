@@ -96,5 +96,33 @@ def test_memory_summary_and_date_hints(ctx):
     text = summarize_for_prompt(ctx.db, "u1", mem)
     assert "avoid: horror" in text and "2026-11-22 | Star Signal (2016) [2] | 9/10" in text
     hints = date_hints(date(2026, 11, 26))
-    assert "'last week' = the 7 days before today: 2026-11-19..2026-11-25" in hints
-    assert "'last month' = 2026-10-01..2026-10-31" in hints
+    assert "last_week=2026-11-19..2026-11-25" in hints
+    assert "last_month=2026-10-01..2026-10-31" in hints
+
+
+def test_watch_history_period_is_resolved_by_server(ctx):
+    for mid, day in [(1, "2026-10-15"), (2, "2026-11-20"), (3, "2026-11-26")]:
+        run(ctx, "log_watched", movie_id=mid, date=day)
+    out = run(ctx, "get_watch_history", period="last_week")
+    assert [e["movie_id"] for e in out.result["entries"]] == [2]
+    assert out.args["since"] == "2026-11-19" and out.args["until"] == "2026-11-25" and out.args["period"] == "last_week"
+    assert [e["movie_id"] for e in run(ctx, "get_watch_history", period="last_month").result["entries"]] == [1]
+    assert not run(ctx, "get_watch_history", period="last_week", since="2026-11-01").ok
+
+
+def test_log_watched_relative_dates(ctx):
+    sat = run(ctx, "log_watched", movie_id=1, when="last_saturday")
+    assert sat.ok and sat.result["date"] == "2026-11-21" and sat.args["date"] == "2026-11-21"
+    assert run(ctx, "log_watched", movie_id=2, days_ago=3).result["date"] == "2026-11-23"
+    assert run(ctx, "log_watched", movie_id=3, when="yesterday").result["date"] == "2026-11-25"
+    assert not run(ctx, "log_watched", movie_id=4, when="yesterday", days_ago=2).ok
+
+
+def test_recommend_similar_seed_period_uses_only_that_period(ctx):
+    run(ctx, "log_watched", movie_id=3, days_ago=3)  # last week: space film
+    run(ctx, "log_watched", movie_id=6, days_ago=20)  # older: comedy
+    out = run(ctx, "recommend_similar", seed_period="last_week", k=3)
+    assert out.ok and out.args["seed_movie_ids"] == [3]
+    assert [s["id"] for s in out.result["seeds"]] == [3]
+    empty = run(ctx, "recommend_similar", seed_period="yesterday")
+    assert not empty.ok and "no films logged" in empty.error

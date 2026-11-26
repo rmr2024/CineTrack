@@ -7,6 +7,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.dates import Period, RelativeDay
+
 # --------------------------------------------------------------------------- tools
 
 
@@ -51,25 +53,38 @@ class DiscoverMoviesArgs(_Args):
 
 
 class GetWatchHistoryArgs(_Args):
-    """The user's logged films, newest first, optionally within an inclusive date range."""
+    """The user's logged films, newest first. For relative periods pass `period` and the server computes
+    the exact dates; use since/until only for explicit calendar dates."""
 
+    period: Period | None = Field(default=None, description="e.g. 'last_week' (= the 7 days before today)")
     since: Date | None = Field(default=None, description="Inclusive start date YYYY-MM-DD")
     until: Date | None = Field(default=None, description="Inclusive end date YYYY-MM-DD")
     limit: int = Field(default=20, ge=1, le=100)
 
     @model_validator(mode="after")
     def _range(self) -> GetWatchHistoryArgs:
+        if self.period and (self.since or self.until):
+            raise ValueError("pass either period or since/until, not both")
         if self.since and self.until and self.since > self.until:
             raise ValueError("since must be <= until")
         return self
 
 
 class LogWatchedArgs(_Args):
-    """Record that the user watched a movie (only when they say they watched it)."""
+    """Record that the user watched a movie (only when they say they watched it). For relative dates
+    pass `when` (e.g. 'yesterday', 'last_saturday') or `days_ago`; the server computes the date."""
 
     movie_id: int = Field(gt=0)
     rating: float | None = Field(default=None, ge=0, le=10, description="0-10 scale")
-    date: Date | None = Field(default=None, description="YYYY-MM-DD; defaults to today")
+    when: RelativeDay | None = None
+    days_ago: int | None = Field(default=None, ge=0, le=36500, description="e.g. 3 for 'three days ago'")
+    date: Date | None = Field(default=None, description="Explicit YYYY-MM-DD only; default today")
+
+    @model_validator(mode="after")
+    def _one_date(self) -> LogWatchedArgs:
+        if sum(x is not None for x in (self.when, self.days_ago, self.date)) > 1:
+            raise ValueError("pass at most one of when, days_ago, date")
+        return self
 
 
 PreferenceKind = Literal["like", "avoid", "language", "min_year"]
@@ -93,17 +108,19 @@ class SavePreferenceArgs(_Args):
 
 
 class RecommendSimilarArgs(_Args):
-    """Embedding-similarity recommendations from seed movie ids and/or a free-text description.
+    """Embedding-similarity recommendations from seed movie ids, from the films the user watched in a
+    period (seed_period, e.g. 'last_week' for "like what I watched last week"), and/or free text.
     Automatically excludes watched films and the user's 'avoid' preferences."""
 
     seed_movie_ids: list[int] = Field(default_factory=list, max_length=10)
+    seed_period: Period | None = Field(default=None, description="Seed with films watched in this period")
     text: str | None = Field(default=None, max_length=300, description="e.g. 'slow-burn space mystery'")
     k: int = Field(default=5, ge=1, le=10)
 
     @model_validator(mode="after")
     def _needs_seed(self) -> RecommendSimilarArgs:
-        if not self.seed_movie_ids and not (self.text and self.text.strip()):
-            raise ValueError("provide seed_movie_ids or text")
+        if not self.seed_movie_ids and not self.seed_period and not (self.text and self.text.strip()):
+            raise ValueError("provide seed_movie_ids, seed_period or text")
         return self
 
 

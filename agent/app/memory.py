@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.dates import describe
 from app.models import Message, MovieCache, Preference, Recommendation, WatchHistory
 from app.tmdb import GENRES, genre_id
 
@@ -114,13 +115,4 @@ def recent_messages(db: Session, conversation_id: int, n: int) -> list[dict]:
 
 
 def date_hints(today: date) -> str:
-    monday = today - timedelta(days=today.weekday())
-    first_this_month = today.replace(day=1)
-    last_month_end = first_this_month - timedelta(days=1)
-    return (
-        f"Today is {today.isoformat()} ({today.strftime('%A')}). "
-        f"'yesterday' = {(today - timedelta(days=1)).isoformat()}; "
-        f"'last week' = the 7 days before today: {(today - timedelta(days=7)).isoformat()}..{(today - timedelta(days=1)).isoformat()}; "
-        f"'this week' = {monday.isoformat()}..{today.isoformat()}; "
-        f"'last month' = {last_month_end.replace(day=1).isoformat()}..{last_month_end.isoformat()}."
-    )
+    return describe(today)

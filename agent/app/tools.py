@@ -6,7 +6,7 @@ import json
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 
 import numpy as np
@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from app import schemas as S
 from app.catalog import Catalog
+from app.dates import period_range, relative_day
 from app.memory import UserMemory, load_memory, violates_avoid
 from app.models import MovieCache, Preference, WatchHistory
 from app.tmdb import GENRES, TMDBError, genre_id
@@ -33,6 +34,9 @@ class ToolContext:
     catalog: Catalog
     today: date
     _memory: UserMemory | None = field(default=None, repr=False)
+    # Values the server computed from symbolic args (e.g. when='yesterday' -> date). They are logged
+    # next to the model's raw arguments so tool_calls shows exactly what was executed.
+    resolved: dict = field(default_factory=dict)
 
     @property
     def memory(self) -> UserMemory:
@@ -119,6 +123,10 @@ def discover_movies(ctx: ToolContext, a: S.DiscoverMoviesArgs) -> dict:
 
 
 def get_watch_history(ctx: ToolContext, a: S.GetWatchHistoryArgs) -> dict:
+    if a.period:
+        since, until = period_range(a.period, ctx.today)
+        a = a.model_copy(update={"since": since, "until": until})
+        ctx.resolved.update(since=since.isoformat(), until=until.isoformat())
     q = select(WatchHistory).where(WatchHistory.user_id == ctx.user_id)
     if a.since:
         q = q.where(WatchHistory.watched_on >= a.since)
@@ -143,7 +151,13 @@ def get_watch_history(ctx: ToolContext, a: S.GetWatchHistoryArgs) -> dict:
 
 
 def log_watched(ctx: ToolContext, a: S.LogWatchedArgs) -> dict:
-    when = a.date or ctx.today
+    if a.when:
+        when = relative_day(a.when, ctx.today)
+    elif a.days_ago is not None:
+        when = ctx.today - timedelta(days=a.days_ago)
+    else:
+        when = a.date or ctx.today
+    ctx.resolved["date"] = when.isoformat()
     if when > ctx.today:
         raise ToolError(f"date {when} is in the future (today is {ctx.today})")
     m = ctx.catalog.get_details(ctx.db, a.movie_id)  # validates the id exists
@@ -188,8 +202,22 @@ def recommend_similar(ctx: ToolContext, a: S.RecommendSimilarArgs) -> dict:
     cat, db, mem = ctx.catalog, ctx.db, ctx.memory
     seeds: list[MovieCache] = []
     errors: list[str] = []
+    seed_ids = list(a.seed_movie_ids)
+    if a.seed_period:
+        since, until = period_range(a.seed_period, ctx.today)
+        period_ids = list(
+            db.scalars(
+                select(WatchHistory.tmdb_id)
+                .where(WatchHistory.user_id == ctx.user_id, WatchHistory.watched_on.between(since, until))
+                .order_by(WatchHistory.watched_on.desc())
+            )
+        )
+        if not period_ids and not seed_ids and not a.text:
+            raise ToolError(f"no films logged in {a.seed_period} ({since}..{until}); ask the user or use text")
+        seed_ids = list(dict.fromkeys(period_ids + seed_ids))
+        ctx.resolved.update(seed_movie_ids=seed_ids[:5], seed_range=f"{since.isoformat()}..{until.isoformat()}")
     # 1) Candidate generation: TMDB neighbours of the seeds + genre-based discovery.
-    for sid in a.seed_movie_ids[:5]:
+    for sid in seed_ids[:5]:
         try:
             seeds.append(cat.get_details(db, sid))
             cat.upsert_many(db, cat.tmdb.recommendations(sid))
@@ -338,6 +366,7 @@ def execute_tool(name: str, raw_args: str | dict | None, ctx: ToolContext) -> To
             raise ToolError("arguments must be a JSON object")
         args_for_log = parsed
         args = tool.args_model.model_validate(parsed)
+        ctx.resolved = {}
         with ctx.db.begin_nested():  # a failing tool must not poison the turn's transaction
             result = tool.fn(ctx, args)
         ok, error = True, None
@@ -355,4 +384,6 @@ def execute_tool(name: str, raw_args: str | dict | None, ctx: ToolContext) -> To
     if not ok:
         ctx.invalidate()
         result = {"error": error}
-    return ToolOutcome(name, args_for_log, ok, result, error, int((time.perf_counter() - start) * 1000))
+    logged = {**args_for_log, **ctx.resolved} if ok else args_for_log
+    ctx.resolved = {}
+    return ToolOutcome(name, logged, ok, result, error, int((time.perf_counter() - start) * 1000))
