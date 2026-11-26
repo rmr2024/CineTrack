@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0B0B0D">
+  <title>CineTrack Agent</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="logo" aria-hidden="true">▶</span> CineTrack <span class="badge">Agent</span></div>
+    <div class="actions">
+      <button id="newChat" class="ghost" type="button">New chat</button>
+      <button id="menuBtn" class="ghost" type="button" aria-expanded="false" aria-controls="panel">Privacy</button>
+    </div>
+  </header>
+
+  <section id="panel" class="panel" hidden>
+    <h2>Privacy</h2>
+    <p>You are identified only by a random anonymous ID stored in a cookie. We store your chat messages, the films you log,
+      your taste preferences and your thumbs up/down so the assistant can remember you. No name, email or IP address is stored.
+      Messages are sent to an AI model provider (Groq) to generate replies, and film lookups go to TMDB.</p>
+    <p id="memorySummary" class="muted"></p>
+    <button id="deleteData" class="danger" type="button">Delete my data</button>
+  </section>
+
+  <main id="chat" class="chat" aria-live="polite">
+    <div class="msg bot intro">
+      <p>Hi! I'm your CineTrack movie assistant. Tell me what you've watched, what you love or hate, or ask for something
+        like <em>"a sci-fi film like Arrival"</em> or <em>"recommend something like what I watched last week"</em>.</p>
+      <div class="chips">
+        <button class="chip" type="button">I watched Interstellar yesterday, 9/10</button>
+        <button class="chip" type="button">I don't like horror</button>
+        <button class="chip" type="button">Recommend something like what I watched last week</button>
+      </div>
+    </div>
+  </main>
+
+  <form id="composer" class="composer" autocomplete="off">
+    <input id="input" name="message" maxlength="1000" placeholder="Ask for a movie…" aria-label="Message" required>
+    <button id="send" type="submit" aria-label="Send">Send</button>
+  </form>
+
+  <footer class="tmdb">
+    <a href="https://www.themoviedb.org/" target="_blank" rel="noopener">TMDB</a>
+    This product uses the TMDB API but is not endorsed or certified by TMDB.
+  </footer>
+
+  <template id="cardTpl">
+    <article class="card">
+      <img class="poster" alt="" loading="lazy">
+      <div class="body">
+        <h3 class="title"></h3>
+        <p class="meta"></p>
+        <p class="reason"></p>
+        <div class="conf" aria-hidden="true"><span></span></div>
+        <div class="vote">
+          <button type="button" class="up" aria-label="Thumbs up">👍</button>
+          <button type="button" class="down" aria-label="Thumbs down">👎</button>
+        </div>
+      </div>
+    </article>
+  </template>
+  <script src="/static/app.js"></script>
+</body>
+</html>
