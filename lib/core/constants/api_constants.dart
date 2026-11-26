@@ -1,11 +1,14 @@
-import 'package:flutter_dotenv/flutter_dotenv.dart';
-
 class ApiConstants {
   ApiConstants._();
 
-  static String get apiKey => dotenv.env['TMDB_API_KEY'] ?? '';
-  static String get baseUrl => dotenv.env['TMDB_BASE_URL'] ?? 'https://api.themoviedb.org/3';
-  static String get imageBaseUrl => dotenv.env['TMDB_IMAGE_BASE_URL'] ?? 'https://image.tmdb.org/t/p';
+  // Supplied at build time so no secrets are bundled as app assets:
+  //   flutter run --dart-define=TMDB_API_KEY=your_key
+  // CI passes the TMDB_API_KEY repository secret the same way.
+  static const String apiKey = String.fromEnvironment('TMDB_API_KEY');
+  static const String baseUrl =
+      String.fromEnvironment('TMDB_BASE_URL', defaultValue: 'https://api.themoviedb.org/3');
+  static const String imageBaseUrl =
+      String.fromEnvironment('TMDB_IMAGE_BASE_URL', defaultValue: 'https://image.tmdb.org/t/p');
 
   static String posterUrl(String? path, {String size = 'w342'}) {
     if (path == null || path.isEmpty) return '';

@@ -94,33 +94,41 @@ class _HomeScreenState extends State<HomeScreen> {
                 padding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
                 child: Row(
                   children: [
-                    _StatChip(
-                      label: 'Watched',
-                      value: '${statsProvider.totalWatched}',
-                      icon: Icons.movie_rounded,
-                      isDark: isDark,
-                    ).animate().fadeIn(delay: 200.ms).slideY(begin: 0.1),
+                    Expanded(
+                      child: _StatChip(
+                        label: 'Watched',
+                        value: '${statsProvider.totalWatched}',
+                        icon: Icons.movie_rounded,
+                        isDark: isDark,
+                      ).animate().fadeIn(delay: 200.ms).slideY(begin: 0.1),
+                    ),
                     const SizedBox(width: 10),
-                    _StatChip(
-                      label: 'Avg Rating',
-                      value: statsProvider.averageRating.toStringAsFixed(1),
-                      icon: Icons.star_rounded,
-                      isDark: isDark,
-                    ).animate().fadeIn(delay: 250.ms).slideY(begin: 0.1),
+                    Expanded(
+                      child: _StatChip(
+                        label: 'Avg Rating',
+                        value: statsProvider.averageRating.toStringAsFixed(1),
+                        icon: Icons.star_rounded,
+                        isDark: isDark,
+                      ).animate().fadeIn(delay: 250.ms).slideY(begin: 0.1),
+                    ),
                     const SizedBox(width: 10),
-                    _StatChip(
-                      label: 'Wishlist',
-                      value: '${wishlistProvider.count}',
-                      icon: Icons.favorite_rounded,
-                      isDark: isDark,
-                    ).animate().fadeIn(delay: 300.ms).slideY(begin: 0.1),
+                    Expanded(
+                      child: _StatChip(
+                        label: 'Wishlist',
+                        value: '${wishlistProvider.count}',
+                        icon: Icons.favorite_rounded,
+                        isDark: isDark,
+                      ).animate().fadeIn(delay: 300.ms).slideY(begin: 0.1),
+                    ),
                     const SizedBox(width: 10),
-                    _StatChip(
-                      label: 'This Month',
-                      value: '${statsProvider.thisMonthCount}',
-                      icon: Icons.calendar_today_rounded,
-                      isDark: isDark,
-                    ).animate().fadeIn(delay: 350.ms).slideY(begin: 0.1),
+                    Expanded(
+                      child: _StatChip(
+                        label: 'This Month',
+                        value: '${statsProvider.thisMonthCount}',
+                        icon: Icons.calendar_today_rounded,
+                        isDark: isDark,
+                      ).animate().fadeIn(delay: 350.ms).slideY(begin: 0.1),
+                    ),
                   ],
                 ),
               ),
@@ -311,8 +319,9 @@ class _StatChip extends StatelessWidget {
     final surfaceColor = isDark ? AppColors.surface : AppColors.lightSurface;
     final textColor = isDark ? AppColors.textPrimary : AppColors.lightTextPrimary;
 
-    return Expanded(
-      child: Container(
+    // Not wrapped in Expanded here: callers add `.animate()`, which would put the
+    // Expanded inside an animation widget instead of directly in the Row.
+    return Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
         decoration: BoxDecoration(
           color: surfaceColor,
@@ -340,7 +349,6 @@ class _StatChip extends StatelessWidget {
             ),
           ],
         ),
-      ),
     );
   }
 }

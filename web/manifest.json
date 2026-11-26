@@ -1,11 +1,11 @@
 {
-    "name": "cine_track",
-    "short_name": "cine_track",
+    "name": "CineTrack",
+    "short_name": "CineTrack",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#0175C2",
     "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "description": "Track the movies you watch, build a diary and see your stats.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

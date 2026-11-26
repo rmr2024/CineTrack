@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:flutter_animate/flutter_animate.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import '../../core/constants/app_links.dart';
 
 import '../../core/theme/colors.dart';
 import '../../core/theme/text_styles.dart';
@@ -124,6 +127,23 @@ class ProfileScreen extends StatelessWidget {
               _buildInfoRow('Version', '1.0.0', textSecondary),
               _buildInfoRow('Built with', 'Flutter', textSecondary),
             ]),
+            const SizedBox(height: 20),
+            _buildSection('ABOUT', isDark, textColor, textSecondary, [
+              _buildLinkTile(
+                icon: Icons.feedback_outlined,
+                label: 'Send feedback',
+                url: AppLinks.feedbackForm,
+                textColor: textColor,
+              ),
+              const SizedBox(height: 12),
+              InkWell(
+                onTap: () => _open(AppLinks.tmdb),
+                child: Text(
+                  AppLinks.tmdbNotice,
+                  style: AppTextStyles.bodySmall(color: textSecondary),
+                ),
+              ),
+            ]),
             const SizedBox(height: 40),
           ],
         ),
@@ -154,6 +174,33 @@ class ProfileScreen extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  Widget _buildLinkTile({
+    required IconData icon,
+    required String label,
+    required String url,
+    required Color textColor,
+  }) {
+    return InkWell(
+      onTap: () => _open(url),
+      borderRadius: BorderRadius.circular(8),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Row(
+          children: [
+            Icon(icon, size: 20, color: AppColors.accentRed),
+            const SizedBox(width: 12),
+            Expanded(child: Text(label, style: TextStyle(color: textColor))),
+            const Icon(Icons.open_in_new_rounded, size: 16, color: AppColors.textSecondary),
+          ],
+        ),
+      ),
+    );
+  }
+
+  static Future<void> _open(String url) async {
+    await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
   }
 
   Widget _buildInfoRow(String label, String value, Color textSecondary) {

@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:provider/provider.dart';
 
 import 'app.dart';
+import 'core/constants/api_constants.dart';
 import 'core/network/api_client.dart';
 import 'data/local/hive_boxes.dart';
 import 'data/models/diary_entry.dart';
@@ -28,7 +28,9 @@ import 'providers/wishlist_provider.dart';
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  await dotenv.load(fileName: '.env');
+  if (ApiConstants.apiKey.isEmpty) {
+    debugPrint('TMDB_API_KEY not set: run with --dart-define=TMDB_API_KEY=<key>. Movie search will fail.');
+  }
 
   await Hive.initFlutter();
   Hive.registerAdapter(WishlistItemAdapter());
