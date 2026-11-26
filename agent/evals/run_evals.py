@@ -320,7 +320,11 @@ def main() -> int:
     ap.add_argument("--max-attempts", type=int, default=4)
     ap.add_argument("--max-daily-wait", type=float, default=0, help="seconds to wait on a per-day quota (0 = stop)")
     ap.add_argument("--report-only", action="store_true")
+    ap.add_argument("--out", type=Path, default=EVAL_DIR, help="directory for results.jsonl and report.md")
     args = ap.parse_args()
+    global RESULTS, REPORT
+    args.out.mkdir(parents=True, exist_ok=True)
+    RESULTS, REPORT = args.out / "results.jsonl", args.out / "report.md"
 
     cases = json.loads(CASES.read_text(encoding="utf-8"))["cases"]
     if args.only:
