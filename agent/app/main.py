@@ -5,7 +5,9 @@ from __future__ import annotations
 import html
 import logging
 import secrets
+import threading
 import uuid
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -71,7 +73,13 @@ def create_app(
         admin_password = secrets.token_urlsafe(18)
         print(f"[cinetrack-agent] ADMIN_PASSWORD not set; generated for this process: {admin_password}", flush=True)
 
-    app = FastAPI(title="CineTrack Agent", version="1.0.0")
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        # Load the embedding model in the background so the first chat turn is not slow.
+        threading.Thread(target=lambda: embedder.embed(["warm-up"]), daemon=True).start()
+        yield
+
+    app = FastAPI(title="CineTrack Agent", version="1.0.0", lifespan=lifespan)
     app.state.db = database
     app.state.agent = agent
     basic = HTTPBasic(realm="CineTrack admin")
