@@ -1,0 +1,36 @@
+# Render Blueprint (not deployed yet). Create with: Render dashboard -> New -> Blueprint.
+services:
+  - type: web
+    name: cinetrack-agent
+    runtime: docker
+    rootDir: agent
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    plan: free
+    region: oregon
+    healthCheckPath: /healthz
+    autoDeploy: false
+    envVars:
+      - key: TMDB_API_KEY
+        sync: false            # set in the dashboard
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: OPENAI_BASE_URL
+        value: https://api.groq.com/openai/v1
+      - key: LLM_MODEL
+        value: openai/gpt-oss-120b
+      - key: ADMIN_PASSWORD
+        generateValue: true
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: DAILY_LLM_CALL_CAP
+        value: "500"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: cinetrack-agent-db
+          property: connectionString
+
+databases:
+  - name: cinetrack-agent-db
+    plan: free
+    databaseName: cinetrack_agent
