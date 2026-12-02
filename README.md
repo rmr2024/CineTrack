@@ -1,5 +1,10 @@
 # CineTrack
 
+
+
+https://github.com/user-attachments/assets/1c1c48cf-5588-4f18-9f0c-e89e1fcca95c
+
+
 CineTrack is a Flutter application for tracking films: what you have watched, what you want to watch, how you rated it, and the moments you want to use in fan edits. It uses The Movie Database (TMDB) for film data and stores the user's diary locally on the device.
 
 ## Features
